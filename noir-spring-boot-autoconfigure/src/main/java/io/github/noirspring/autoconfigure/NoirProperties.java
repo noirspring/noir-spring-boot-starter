@@ -36,6 +36,11 @@ public class NoirProperties {
     private final Limits limits = new Limits();
 
     /**
+     * Single-use challenges that protect proofs against replay.
+     */
+    private final Challenges challenges = new Challenges();
+
+    /**
      * Circuits available for verification, keyed by circuit name. Use lowercase letters, digits
      * and dashes in names (for example "age-over-18"): Spring Boot drops other characters from
      * map keys unless they are written in brackets.
@@ -56,6 +61,10 @@ public class NoirProperties {
 
     public Limits getLimits() {
         return limits;
+    }
+
+    public Challenges getChallenges() {
+        return challenges;
     }
 
     public Map<String, Circuit> getCircuits() {
@@ -213,6 +222,39 @@ public class NoirProperties {
                 throw new IllegalArgumentException("max-proof-size must not exceed " + Integer.MAX_VALUE + " bytes");
             }
             return new ProofLimits((int) bytes, maxPublicInputs);
+        }
+    }
+
+    /**
+     * Single-use challenges that protect proofs against replay.
+     */
+    public static class Challenges {
+
+        /**
+         * How long an issued challenge stays valid.
+         */
+        private Duration ttl = Duration.ofMinutes(5);
+
+        /**
+         * Maximum number of challenges issued and not yet used or expired. Bounds the memory
+         * used by the in-memory store.
+         */
+        private int maxOutstanding = 100_000;
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public int getMaxOutstanding() {
+            return maxOutstanding;
+        }
+
+        public void setMaxOutstanding(int maxOutstanding) {
+            this.maxOutstanding = maxOutstanding;
         }
     }
 

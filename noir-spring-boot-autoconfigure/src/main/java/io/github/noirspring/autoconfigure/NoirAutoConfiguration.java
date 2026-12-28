@@ -9,6 +9,9 @@ import io.github.noirspring.core.bb.ProcessRunner;
 import io.github.noirspring.core.circuit.CircuitDefinition;
 import io.github.noirspring.core.circuit.CircuitRegistry;
 import io.github.noirspring.core.circuit.InMemoryCircuitRegistry;
+import io.github.noirspring.core.replay.ChallengeStore;
+import io.github.noirspring.core.replay.InMemoryChallengeStore;
+import io.github.noirspring.core.replay.ReplayProtection;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -26,7 +29,8 @@ import org.springframework.core.io.Resource;
  * Auto-configuration for Noir zero-knowledge proof verification.
  *
  * <p>Registers a {@link CircuitRegistry} built from {@code noir.circuits.*} and a
- * {@link NoirVerifier} backed by the Barretenberg {@code bb} command-line tool. Every bean backs
+ * {@link NoirVerifier} backed by the Barretenberg {@code bb} command-line tool, plus a
+ * {@link ChallengeStore} and {@link ReplayProtection} for single-use proofs. Every bean backs
  * off when the application defines its own. Invalid configuration stops the application at
  * startup with a report naming the property to fix.
  */
@@ -55,6 +59,27 @@ public class NoirAutoConfiguration {
             NoirProperties properties) {
         return new BbCliVerifier(circuitRegistry, bbOptions(properties.getBb()), processRunner,
                 proofLimits(properties.getLimits()));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ChallengeStore noirChallengeStore(NoirProperties properties) {
+        NoirProperties.Challenges challenges = properties.getChallenges();
+        try {
+            return new InMemoryChallengeStore(challenges.getTtl(), challenges.getMaxOutstanding());
+        }
+        catch (IllegalArgumentException | NullPointerException ex) {
+            throw new NoirConfigurationException("noir.challenges.*", String.valueOf(ex.getMessage()),
+                    "Set noir.challenges.ttl to a positive duration and noir.challenges.max-outstanding to a "
+                            + "positive number.",
+                    ex);
+        }
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ReplayProtection noirReplayProtection(NoirVerifier verifier, ChallengeStore challengeStore) {
+        return new ReplayProtection(verifier, challengeStore);
     }
 
     @Bean

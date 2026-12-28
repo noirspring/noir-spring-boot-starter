@@ -1,17 +1,24 @@
 package io.github.noirspring.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import io.github.noirspring.core.NoirProof;
 import io.github.noirspring.core.NoirVerifier;
 import io.github.noirspring.core.ProofLimits;
+import io.github.noirspring.core.VerificationCapacityExceededException;
 import io.github.noirspring.core.VerificationResult;
 import io.github.noirspring.core.bb.BbCliOptions;
 import io.github.noirspring.core.bb.BbCliVerifier;
 import io.github.noirspring.core.circuit.CircuitRegistry;
+import io.github.noirspring.core.replay.Challenge;
+import io.github.noirspring.core.replay.ChallengeStore;
+import io.github.noirspring.core.replay.InMemoryChallengeStore;
+import io.github.noirspring.core.replay.ReplayProtection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.diagnostics.FailureAnalysis;
@@ -89,6 +96,55 @@ class NoirAutoConfigurationTest {
     }
 
     @Test
+    void registersReplayProtectionByDefault() {
+        contextRunner.run(context -> {
+            assertThat(context).hasSingleBean(ReplayProtection.class);
+            assertThat(context.getBean(ChallengeStore.class)).isInstanceOf(InMemoryChallengeStore.class);
+            Challenge challenge = context.getBean(ReplayProtection.class).issueChallenge();
+            assertThat(challenge.expiresAt()).isBetween(Instant.now().plus(InMemoryChallengeStore.DEFAULT_TTL)
+                    .minusSeconds(60), Instant.now().plus(InMemoryChallengeStore.DEFAULT_TTL));
+        });
+    }
+
+    @Test
+    void bindsChallengeOptions() {
+        contextRunner.withPropertyValues("noir.challenges.ttl=30s", "noir.challenges.max-outstanding=1")
+                .run(context -> {
+                    ChallengeStore store = context.getBean(ChallengeStore.class);
+                    Challenge challenge = store.issue();
+                    assertThat(challenge.expiresAt()).isBefore(Instant.now().plusSeconds(31));
+                    assertThat(store.consume(challenge.value())).isTrue();
+                    store.issue();
+                    assertThatExceptionOfType(VerificationCapacityExceededException.class).isThrownBy(store::issue);
+                });
+    }
+
+    @Test
+    void failsWithClearReportOnInvalidChallengeTtl() {
+        contextRunner.withPropertyValues("noir.challenges.ttl=0s")
+                .run(context -> assertThat(analyze(context.getStartupFailure()).getDescription())
+                        .contains("noir.challenges.*").contains("ttl must be positive"));
+    }
+
+    @Test
+    void backsOffWhenUserDefinesChallengeStore() {
+        contextRunner.withBean(ChallengeStore.class, () -> new InMemoryChallengeStore(Duration.ofSeconds(1), 1))
+                .run(context -> {
+                    assertThat(context).hasSingleBean(ChallengeStore.class);
+                    assertThat(context.getBean(ChallengeStore.class).issue().expiresAt())
+                            .isBefore(Instant.now().plusSeconds(2));
+                });
+    }
+
+    @Test
+    void challengeDefaultsMatchCoreDefaults() {
+        NoirProperties.Challenges challenges = new NoirProperties().getChallenges();
+
+        assertThat(challenges.getTtl()).isEqualTo(InMemoryChallengeStore.DEFAULT_TTL);
+        assertThat(challenges.getMaxOutstanding()).isEqualTo(InMemoryChallengeStore.DEFAULT_MAX_OUTSTANDING);
+    }
+
+    @Test
     void propertyDefaultsMatchCoreDefaults() {
         NoirProperties properties = new NoirProperties();
         BbCliOptions defaults = BbCliOptions.defaults();
@@ -156,6 +212,7 @@ class NoirAutoConfigurationTest {
             assertThat(context).hasSingleBean(NoirVerifier.class);
             assertThat(context.getBean(NoirVerifier.class)).isSameAs(CustomVerifierConfiguration.VERIFIER);
             assertThat(context).doesNotHaveBean(NoirStartupReporter.class);
+            assertThat(context).hasSingleBean(ReplayProtection.class);
         });
     }
 
